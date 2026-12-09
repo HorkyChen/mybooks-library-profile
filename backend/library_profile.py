@@ -4,11 +4,13 @@
 统计全部经 Core API 读取，不直接访问 Calibre 数据库：
   all_book_ids()  取全库 id
   get_field_map() 按字段批量读取，只取统计需要的字段
-统计在 calibre 线程池执行，结果缓存 60 秒，避免阻塞 IOLoop。
+统计在 calibre 线程池执行，结果缓存 10 秒，避免阻塞 IOLoop。
+并发请求未命中缓存时串行化，避免多个请求同时做一次全量扫描。
 """
 import collections
 import datetime
 import logging
+import threading
 import time
 
 from webserver.handlers.base import BaseHandler, js, auth
@@ -23,14 +25,35 @@ AUTHOR_POOL = 25
 AUTHOR_EXCLUDE = ("佚名", "unknown", "未知")
 TOP_BOOKS = 24
 RECENT_N = 12
-CACHE_TTL = 60
+# 缓存时长：只用来挡住「连点刷新」，不牺牲数据新鲜度。
+# 全库 745 本约 0.3-0.6 秒，10 秒足够合并并发请求，改完书库最多等 10 秒。
+CACHE_TTL = 10
 
-_cache = {"at": 0.0, "data": None}
+_cache = {"at": 0.0, "data": None, "used": 0.0}
+# 未命中缓存时串行计算：多个视图同时打开不会触发多次全量扫描
+_compute_lock = threading.Lock()
 
 
 def _is_junk(tag):
     low = (tag or "").lower()
     return any(k.lower() in low for k in JUNK_PAT)
+
+
+def _cache_fresh(now):
+    return _cache["data"] is not None and now - _cache["at"] < CACHE_TTL
+
+
+def _cached_payload(now):
+    """缓存命中的返回体：附上本次命中的真实年龄，供前端如实标注数据来源。"""
+    logging.debug("[library_profile] stats cache hit")
+    data = dict(_cache["data"])
+    data.update({
+        "cached": True,
+        "compute_ms": round(_cache["used"] * 1000),
+        "cache_age": round(now - _cache["at"], 1),
+        "cache_ttl": CACHE_TTL,
+    })
+    return data
 
 
 class LibraryProfile(BaseTool):
@@ -42,18 +65,43 @@ class LibraryProfile(BaseTool):
             "tool_id": "library_profile",
             "name": "书库画像",
             "description": "书库统计画像：画像速读、规模、评分分布、质量分层、标签与作者排行、入库趋势",
-            "revision": "1.1.0",
+            "revision": "1.2.0",
             "author": "AOC",
             "publish_date": "2026-12-09",
-            "repo_url": "local://library_profile",
+            "repo_url": "https://github.com/xxjxue/mybooks-library-profile",
         }
 
     def build_stats(self):
+        """入口：命中缓存直接返回；未命中时串行计算，避免并发重复全量扫描。"""
         now = time.monotonic()
-        if _cache["data"] is not None and now - _cache["at"] < CACHE_TTL:
-            logging.debug("[library_profile] stats cache hit")
-            return _cache["data"]
+        if _cache_fresh(now):
+            return _cached_payload(now)
 
+        with _compute_lock:
+            now = time.monotonic()
+            if _cache_fresh(now):
+                # 等锁期间已有别的请求算完
+                return _cached_payload(now)
+            t0 = time.monotonic()
+            data = self._stats_uncached()
+            used = time.monotonic() - t0
+            _cache["data"] = data
+            _cache["at"] = time.monotonic()
+            _cache["used"] = used
+            logging.info(
+                "[library_profile] stats computed: %d books in %.0fms",
+                data["total"], used * 1000,
+            )
+            out = dict(data)
+            out.update({
+                "cached": False,
+                "compute_ms": round(used * 1000),
+                "cache_age": 0.0,
+                "cache_ttl": CACHE_TTL,
+            })
+            return out
+
+    def _stats_uncached(self):
         cal = self.api.calibre
         ids = cal.all_book_ids()
         total = len(ids)
@@ -170,9 +218,6 @@ class LibraryProfile(BaseTool):
             "junk_pattern": list(JUNK_PAT),
         }
 
-        _cache["at"] = now
-        _cache["data"] = data
-        logging.info("[library_profile] stats computed: %d books in %.0fms", total, (time.monotonic() - now) * 1000)
         return data
 
 
