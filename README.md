@@ -131,7 +131,9 @@ library_profile/
 ├── backend/
 │   └── library_profile.py        # BaseTool 入口 + StatsHandler 接口
 └── frontend/
-    └── index.html                # 单文件页面，fetch 上述接口渲染
+    ├── index.html                # 页面结构，fetch 上述接口渲染
+    ├── app.css                   # 页面样式
+    └── app.js                    # 渲染逻辑
 ```
 
 ## 八、许可
