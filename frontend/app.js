@@ -84,11 +84,24 @@
       '</b> 本尚无评分。']);
 
     var dist = (d.rating_dist || []).filter(function (x) { return x.count > 0; });
-    var peak = dist.slice().sort(function (a, b) { return b.count - a.count; })[0];
+    var peakCount = dist.reduce(function (m, x) { return x.count > m ? x.count : m; }, 0);
+    var peakScores = dist.filter(function (x) { return x.count === peakCount; })
+      .map(function (x) { return x.score; })
+      .sort(function (a, b) { return b - a; });
+    var peakText = '';
+    if (peakScores.length === 1) {
+      peakText = '单档最集中在 <b>' + peakScores[0] + ' 分</b>（' + peakCount + ' 本）。';
+    } else if (peakScores.length === 2) {
+      peakText = '<b>' + peakScores[0] + ' 分与 ' + peakScores[1] +
+        ' 分</b>并列最多（各 ' + peakCount + ' 本）。';
+    } else if (peakScores.length > 2) {
+      peakText = '<b>' + peakScores.length + ' 档并列最多</b>（' +
+        peakScores.join('、') + ' 分，各 ' + peakCount + ' 本）。';
+    }
     items.push(['质量', '有评分的 ' + d.rated + ' 本均分 <b>' + d.avg +
       '</b> / 10；8 分以上 <b>' + d.hi8 + '</b> 本（占有评分 <b>' +
       fmtPct(d.hi8_pct_of_rated) + '%</b>），9-10 分 <b>' + d.hi9 + '</b> 本。' +
-      (peak ? '单档最集中在 <b>' + peak.score + ' 分</b>（' + peak.count + ' 本）。' : '')]);
+      peakText]);
 
     items.push(['卫生', '<b>' + d.no_tag + '</b> 本无任何标签，<b>' + d.junk +
       '</b> 本带广告/引流类水印标签，<b>' + d.no_comments + '</b> 本缺简介。']);

@@ -3,7 +3,7 @@
 MyBooks / Talebook 外部工具。在书库后台里点一下，直接看到整库统计画像：规模、评分分布、质量分层、标签与作者排行、入库趋势。
 顶部「画像速读」用当前数据自动生成结论，数字随数据变化。
 
-- 版本：1.2.0
+- 版本：1.2.1
 - 作者：AOC
 - 适用：MyBooks v4.7.0 及以上（`core_api_version` = 1.5.0）
 - 数据来源：Calibre 原生库 + 阅读记录表，只读计算，不写库、不改库；结果在服务端缓存 10 秒
@@ -30,7 +30,7 @@ docker inspect <容器名> --format '{{range .Mounts}}{{.Source}} -> {{.Destinat
 
 ### 方式 A：后台上传（界面流程，未逐项验证）
 
-后台 → 系统管理 → 工具箱 → 开发者模式 → 上传 `library_profile-v1.2.0.zip` → **重启容器**。
+后台 → 系统管理 → 工具箱 → 开发者模式 → 上传 `library_profile-v1.2.1.zip` → **重启容器**。
 
 安装器行为：解压 → 校验 manifest 必填字段与 zip 结构 → 检查 `frontend/index.html` 存在 → 复制到 `tools/library_profile/` → 写 `installed_tools` 记录。
 
@@ -38,7 +38,7 @@ docker inspect <容器名> --format '{{range .Mounts}}{{.Source}} -> {{.Destinat
 
 ```bash
 # 1) 解压到宿主目录
-unzip library_profile-v1.2.0.zip -d /tmp/lp
+unzip library_profile-v1.2.1.zip -d /tmp/lp
 sudo mkdir -p <BOOKS_DIR>/books/tools/library_profile/backend
 sudo mkdir -p <BOOKS_DIR>/books/tools/library_profile/frontend
 sudo cp /tmp/lp/manifest.json <BOOKS_DIR>/books/tools/library_profile/
@@ -62,7 +62,7 @@ now=datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S.%f')
 c.execute('insert or replace into installed_tools '
           '(tool_id,type,installed_revision,source,enabled,install_time,update_time,installed_by) '
           'values (?,?,?,?,?,?,?,?)',
-          ('library_profile','tool','1.2.0','dev',1,now,now,None))
+          ('library_profile','tool','1.2.1','dev',1,now,now,None))
 c.commit()
 print(c.execute(\"select * from installed_tools where tool_id='library_profile'\").fetchone())
 "
@@ -155,6 +155,7 @@ library_profile/
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| 1.2.1 | 2026-12-09 | 修复「单档最集中」在并列时的措辞：8 分与 7 分各 216 本时原写法只报 8 分，现改为「并列最多（各 216 本）」，三档以上并列单列列出 |
 | 1.2.0 | 2026-12-09 | 后端：统计移出 IOLoop（`run_calibre_read_async`），改用 `get_field_map` 单字段批量读取；缓存 TTL 60→10 秒，未命中时加锁串行，避免并发重复全量扫描；接口回传 `cached`/`compute_ms`/`cache_age`/`cache_ttl`。前端：拆分 `app.css`/`app.js`；去掉指数逼近的假进度百分比，改为不确定进度条 + 真实已等待秒数；页头如实标注「本次计算 / 缓存 N 秒前」与耗时；骨架屏延迟 140ms 出现，避免快速返回时闪烁；高产作者改为 Top 20 并排除佚名 |
 | 1.1.0 | 2026-12-09 | 新增顶部「画像速读」（数据驱动生成结论）；页面改骨架屏加载，不再整页空白；趋势图横轴标签倾斜 34° 防重叠；分段表限高 268px 内部滚动；代表作限 12 条；后端分段改一次分桶，去掉「段数 × 全库」的重复遍历 |
 | 1.0.0 | 2026-12-08 | 首个版本：规模、评分分布、质量分层、标签/作者排行、入库趋势 |
