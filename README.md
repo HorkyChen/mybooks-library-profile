@@ -114,7 +114,7 @@ sudo docker restart <容器名>
 2. **前端真实路径是 `/get/tool/{tool_id}/index.html`**，不是 `/api/toolbox/tool/{id}/...`。
 3. **Calibre 返回的字典混着整数 key**（自定义列编号），`sorted(d.keys())` 会抛 `TypeError`，需按 `isinstance(k, str)` 过滤。
 4. **未评分时 `rating` 是 `None` 不是 `0`**，聚合前用 `int(x or 0)`。
-5. **性能**：`get_data_as_dict` 内部逐条判断 `id in ids`，单本循环调用会退化成 O(N²)。必须一次传全部 id，只调一次。
+5. **性能**：不要用 `get_data_as_dict` 拉全量完整元数据（逐本构造 formats/路径，且不命中行缓存）。统计改用 `get_field_map` 只取评分、标签、作者、简介，书名只对最终展示的几十本再取；重活通过 `run_calibre_read_async` 放到 calibre 线程池，结果缓存 60 秒。
 
 ## 六、接口
 

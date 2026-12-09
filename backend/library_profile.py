@@ -2,17 +2,16 @@
 """书库画像 —— MyBooks Toolbox 外部工具后端。
 
 统计全部经 Core API 读取，不直接访问 Calibre 数据库：
-  all_book_ids()      取全库 id
-  get_data_as_dict()  一次批量取完整元数据
-                      注意：源码注释说明其实现会遍历全库逐条判断 id in ids，
-                      循环里单本调用会退化为 O(N²)，因此这里只调用一次、传全部 id。
+  all_book_ids()  取全库 id
+  get_field_map() 按字段批量读取，只取统计需要的字段
+统计在 calibre 线程池执行，结果缓存 60 秒，避免阻塞 IOLoop。
 """
 import collections
 import datetime
 import logging
+import time
 
 from webserver.handlers.base import BaseHandler, js, auth
-from webserver.services import AsyncService
 from webserver.toolbox.base_tool import BaseTool
 
 # 广告 / 引流类标签关键词，命中即视为水印标签
@@ -22,6 +21,9 @@ TOP_TAGS = 20
 TOP_AUTHORS = 12
 TOP_BOOKS = 24
 RECENT_N = 12
+CACHE_TTL = 60
+
+_cache = {"at": 0.0, "data": None}
 
 
 def _is_junk(tag):
@@ -44,41 +46,42 @@ class LibraryProfile(BaseTool):
             "repo_url": "local://library_profile",
         }
 
-    @AsyncService.register_function
     def build_stats(self):
-        ids = self.api.calibre.all_book_ids()
-        total = len(ids)
-        books = self.api.calibre.get_data_as_dict(ids) if ids else []
+        now = time.monotonic()
+        if _cache["data"] is not None and now - _cache["at"] < CACHE_TTL:
+            logging.debug("[library_profile] stats cache hit")
+            return _cache["data"]
 
+        cal = self.api.calibre
+        ids = cal.all_book_ids()
+        total = len(ids)
         rows = []
         tag_counter = collections.Counter()
         author_counter = collections.Counter()
 
-        for b in books:
-            bid = b.get("id")
-            if bid is None:
-                continue
-            tags = [str(t) for t in (b.get("tags") or ())]
-            authors = [str(a) for a in (b.get("authors") or ())]
-            try:
-                rating = int(b.get("rating") or 0)
-            except (TypeError, ValueError):
-                rating = 0
-            comments = (b.get("comments") or "").strip()
-            formats = [str(f) for f in (b.get("available_formats") or ())]
-            rows.append({
-                "id": bid,
-                "title": (b.get("title") or "").strip(),
-                "authors": authors,
-                "tags": tags,
-                "rating": rating,
-                "formats": formats,
-                "has_comments": bool(comments),
-            })
-            for t in tags:
-                tag_counter[t] += 1
-            for a in authors:
-                author_counter[a] += 1
+        if ids:
+            rating_map = cal.get_field_map("rating", ids)
+            tags_map = cal.get_field_map("tags", ids)
+            authors_map = cal.get_field_map("authors", ids)
+            comments_map = cal.get_field_map("comments", ids)
+            for bid in ids:
+                tags = [str(t) for t in (tags_map.get(bid) or ())]
+                authors = [str(a) for a in (authors_map.get(bid) or ())]
+                try:
+                    rating = int(rating_map.get(bid) or 0)
+                except (TypeError, ValueError):
+                    rating = 0
+                rows.append({
+                    "id": bid,
+                    "authors": authors,
+                    "tags": tags,
+                    "rating": rating,
+                    "has_comments": bool((comments_map.get(bid) or "").strip()),
+                })
+                for t in tags:
+                    tag_counter[t] += 1
+                for a in authors:
+                    author_counter[a] += 1
 
         rated_rows = [r for r in rows if r["rating"] > 0]
         rated = len(rated_rows)
@@ -125,7 +128,13 @@ class LibraryProfile(BaseTool):
 
         recent = sorted(rows, key=lambda r: r["id"], reverse=True)[:RECENT_N]
 
-        return {
+        need_titles = sorted({r["id"] for r in top_books} | {r["id"] for r in recent})
+        titles = cal.get_field_map("title", need_titles) if need_titles else {}
+
+        def title_of(row):
+            return str(titles.get(row["id"]) or "").strip()
+
+        data = {
             "generated_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "total": total,
             "authors": len(author_counter),
@@ -144,29 +153,30 @@ class LibraryProfile(BaseTool):
             "top_tags": [{"name": n, "count": c} for n, c in tag_counter.most_common(TOP_TAGS)],
             "top_authors": [{"name": n, "count": c} for n, c in author_counter.most_common(TOP_AUTHORS)],
             "top_books": [
-                {"id": r["id"], "title": r["title"], "authors": r["authors"], "rating": r["rating"]}
+                {"id": r["id"], "title": title_of(r), "authors": r["authors"], "rating": r["rating"]}
                 for r in top_books
             ],
             "recent": [
-                {
-                    "id": r["id"],
-                    "title": r["title"],
-                    "authors": r["authors"],
-                    "tags": r["tags"],
-                    "formats": r["formats"],
-                }
+                {"id": r["id"], "title": title_of(r), "authors": r["authors"], "tags": r["tags"]}
                 for r in recent
             ],
             "junk_pattern": list(JUNK_PAT),
         }
 
+        _cache["at"] = now
+        _cache["data"] = data
+        logging.info("[library_profile] stats computed: %d books in %.0fms", total, (time.monotonic() - now) * 1000)
+        return data
+
 
 class StatsHandler(BaseHandler):
     @js
     @auth
-    def get(self):
+    async def get(self):
         try:
-            data = LibraryProfile().build_stats()
+            tool = LibraryProfile()
+            tool.db = self.calibre_db
+            data = await self.run_calibre_read_async(tool.build_stats)
         except Exception as err:
             logging.exception("[library_profile] 统计失败")
             return {"err": "stats.failed", "msg": str(err)}

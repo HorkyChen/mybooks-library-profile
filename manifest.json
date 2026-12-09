@@ -9,7 +9,7 @@
   "entry_backend": "library_profile.LibraryProfile",
   "entry_frontend": "index.html",
   "page": "library_profile",
-  "repo_url": "local://library_profile",
+  "repo_url": "https://github.com/xxjxue/mybooks-library-profile.git",
   "locales": ["zh"],
   "default_locale": "zh",
   "api_routes": [
