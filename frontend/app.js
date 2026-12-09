@@ -131,8 +131,25 @@
   }
 
   function render(d) {
+    finished = true;
+    if (skelTimer) { clearTimeout(skelTimer); skelTimer = null; }
     document.getElementById('genAt').textContent = d.generated_at;
     document.getElementById('genTotal').textContent = d.total;
+    // 如实标注数据是本次算的、还是几秒前的缓存，不再用「实时数据」含糊带过
+    var tagEl = document.getElementById('srcTag');
+    if (tagEl) {
+      if (d.cached) {
+        tagEl.textContent = '缓存 ' + fmtPct(d.cache_age || 0) + ' 秒前';
+        tagEl.classList.add('muted');
+      } else {
+        tagEl.textContent = '本次计算';
+        tagEl.classList.remove('muted');
+      }
+    }
+    var costEl = document.getElementById('costMs');
+    if (costEl) {
+      costEl.textContent = (typeof d.compute_ms === 'number') ? (d.compute_ms + ' ms') : '—';
+    }
 
     var dg = document.getElementById('digest');
     dg.innerHTML = buildDigest(d);
@@ -221,7 +238,9 @@
       '· 评分：Calibre rating 字段 0-10，0 视为未评分；「8 分以上」分母为有评分的 ' + d.rated + ' 本。<br>' +
       '· 水印标签：按关键词（' + esc((d.junk_pattern || []).join(' / ')) + '）匹配，可能误判正常书名标签。<br>' +
       '· 分段趋势：按 book id 每 150 本切段，后段新入库书籍评分覆盖低，存在样本偏差。<br>' +
-      '· 生成时间：' + esc(d.generated_at) + '，统计结果服务端缓存 60 秒。';
+      '· 生成时间：' + esc(d.generated_at) + '，统计结果服务端缓存 ' +
+      (d.cache_ttl || 10) + ' 秒；本次' +
+      (d.cached ? '命中缓存（' + fmtPct(d.cache_age || 0) + ' 秒前算的）' : '重新计算') + '。';
 
     done();
   }
@@ -294,6 +313,11 @@
   }
 
   function fail(msg) {
+    finished = true;
+    if (skelTimer) { clearTimeout(skelTimer); skelTimer = null; }
+    // 页头别停在「统计中」，否则看起来像还在算
+    var tagEl = document.getElementById('srcTag');
+    if (tagEl) { tagEl.textContent = '统计失败'; tagEl.classList.add('muted'); }
     done(false);
     var content = document.getElementById('content');
     if (content) content.style.display = 'none';
@@ -303,7 +327,7 @@
     notify('书库画像统计失败：' + msg, 'error');
   }
 
-  var t0 = Date.now(), timer = null, lastSec = -1;
+  var t0 = Date.now(), timer = null, lastSec = -1, finished = false, skelTimer = null;
   function tick() {
     var elapsed = (Date.now() - t0) / 1000;
     var s = Math.round(elapsed);
@@ -312,13 +336,7 @@
       var el = document.getElementById('elapsed');
       if (el) el.textContent = '已等待 ' + s + ' 秒';
     }
-    var p = Math.min(92, Math.round(100 * (1 - Math.exp(-elapsed / 10))));
-    var fill = document.getElementById('progfill');
-    var pctEl = document.getElementById('pct');
-    var bar = document.querySelector('.state-bar .bar');
-    if (fill) fill.style.width = p + '%';
-    if (pctEl) pctEl.textContent = p + '%';
-    if (bar) bar.setAttribute('aria-valuenow', p);
+    // 单次请求拿不到真实完成比例，只让进度条保持运动，不给假百分比
     if (elapsed >= 600 && timer) { clearInterval(timer); timer = null; }
   }
   function done(complete) {
@@ -326,16 +344,15 @@
     var l = document.getElementById('loading');
     if (!l) return;
     if (complete === false) { l.style.display = 'none'; return; }
+    var bar = document.getElementById('progbar');
     var fill = document.getElementById('progfill');
-    var pctEl = document.getElementById('pct');
-    var bar = document.querySelector('.state-bar .bar');
+    if (bar) bar.classList.remove('indet');
     if (fill) fill.style.width = '100%';
-    if (pctEl) pctEl.textContent = '100%';
-    if (bar) bar.setAttribute('aria-valuenow', 100);
     setTimeout(function () { l.style.display = 'none'; }, 240);
   }
 
-  initSkeleton();
+  // 慢请求才出骨架，避免缓存命中（<100ms）时闪一下白块
+  skelTimer = setTimeout(function () { if (!finished) initSkeleton(); }, 140);
   timer = setInterval(tick, 250);
   tick();
 
