@@ -18,7 +18,9 @@ from webserver.toolbox.base_tool import BaseTool
 JUNK_PAT = ("雅书", "yabook", "分享", "索搜", "搜索", "free", "微信", "公众号：一周研习社")
 SEG_SIZE = 150
 TOP_TAGS = 20
-TOP_AUTHORS = 12
+TOP_AUTHORS = 20
+AUTHOR_POOL = 25
+AUTHOR_EXCLUDE = ("佚名", "unknown", "未知")
 TOP_BOOKS = 24
 RECENT_N = 12
 CACHE_TTL = 60
@@ -134,6 +136,11 @@ class LibraryProfile(BaseTool):
         def title_of(row):
             return str(titles.get(row["id"]) or "").strip()
 
+        top_authors = [
+            (n, c) for n, c in author_counter.most_common(AUTHOR_POOL)
+            if n.strip().lower() not in AUTHOR_EXCLUDE
+        ][:TOP_AUTHORS]
+
         data = {
             "generated_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "total": total,
@@ -151,7 +158,7 @@ class LibraryProfile(BaseTool):
             "rating_dist": rating_dist,
             "segments": segments,
             "top_tags": [{"name": n, "count": c} for n, c in tag_counter.most_common(TOP_TAGS)],
-            "top_authors": [{"name": n, "count": c} for n, c in author_counter.most_common(TOP_AUTHORS)],
+            "top_authors": [{"name": n, "count": c} for n, c in top_authors],
             "top_books": [
                 {"id": r["id"], "title": title_of(r), "authors": r["authors"], "rating": r["rating"]}
                 for r in top_books
