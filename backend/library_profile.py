@@ -146,21 +146,15 @@ class LibraryProfile(BaseTool):
         junk = sum(1 for r in rows if any(_is_junk(t) for t in r["tags"]))
         no_comments = sum(1 for r in rows if not r["has_comments"])
 
-        max_id = max(ids) if ids else 0
-
-        # 一次性分桶，避免对每个分段都全量过滤一次（段数 × 全库）
-        buckets = collections.defaultdict(list)
-        for r in rows:
-            buckets[(r["id"] - 1) // SEG_SIZE].append(r)
-
+        # 按实际 id 分布切段：每段 SEG_SIZE 本，标签取该段真实 id 起止，避免空白 id 撑出无数据段
+        rows.sort(key=lambda r: r["id"])
         segments = []
-        lo = 1
-        while lo <= max_id:
-            seg = buckets.get((lo - 1) // SEG_SIZE, [])
+        for start in range(0, len(rows), SEG_SIZE):
+            seg = rows[start:start + SEG_SIZE]
             seg_rated = [r for r in seg if r["rating"] > 0]
             seg_hi8 = sum(1 for r in seg_rated if r["rating"] >= 8)
             segments.append({
-                "label": "%d-%d" % (lo, lo + SEG_SIZE - 1),
+                "label": "%d-%d" % (seg[0]["id"], seg[-1]["id"]),
                 "n": len(seg),
                 "rated": len(seg_rated),
                 "avg": round(sum(r["rating"] for r in seg_rated) / len(seg_rated), 2) if seg_rated else 0.0,
@@ -169,7 +163,6 @@ class LibraryProfile(BaseTool):
                 "notag": sum(1 for r in seg if not r["tags"]),
                 "junk": sum(1 for r in seg if any(_is_junk(t) for t in r["tags"])),
             })
-            lo += SEG_SIZE
 
         top_books = sorted(
             [r for r in rows if r["rating"] >= 9],
